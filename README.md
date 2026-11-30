@@ -1,133 +1,154 @@
-# ESP-CAM QR Scanner Firmware
+# 📦 EstoqueManager — Projeto de Sistemas Embarcados
 
-Firmware for the **ESP32-CAM (AI-Thinker)** that captures JPEG images and sends them to the EstoqueManager API for server-side QR Code decoding.
+Sistema IoT de gerenciamento de estoque com três partes:
 
-## Hardware
-
-| Component | Pin | Function |
-|---|---|---|
-| OV2640 Camera | Internal GPIOs | JPEG capture (VGA 640×480) |
-| Flash LED | GPIO 4 | Illumination during capture |
-| Status LED | GPIO 33 | System state indicator (red, onboard) |
-| Green LED | GPIO 2 | External indicator — operational state |
-| Red LED | GPIO 14 | External indicator — error/connecting |
-| Button | GPIO 13 | Manual capture trigger (INPUT_PULLUP) |
-
-## Quick Start
-
-1. Open `espcam_qr_scanner.ino` and edit the config section:
-
-```c
-#define WIFI_SSID      "your_wifi"
-#define WIFI_PASSWORD  "your_password"
-#define API_BASE_URL   "http://192.168.0.6:8000"  // Your server's LAN IP
-#define API_KEY        "your_api_key"
-```
-
-2. **Wire the Arduino Uno to the ESP32-CAM** (Uno acts as USB-to-serial adapter):
-
-> [!IMPORTANT]
-> The Arduino Uno's RESET pin must be connected to GND to bypass its ATmega chip and use only the onboard USB-to-serial converter (CH340/FTDI).
-
-| Arduino Uno | ESP32-CAM | Notes |
-|---|---|---|
-| **RESET** → **GND** | — | Bypasses ATmega, uses Uno as serial passthrough |
-| **TX** (pin 1) | **U0R** (GPIO 3) | TX→RX (NOT crossed — Uno is in passthrough mode) |
-| **RX** (pin 0) | **U0T** (GPIO 1) | RX→TX |
-| **GND** | **GND** | Common ground |
-| **5V** | **5V** | Powers the ESP32-CAM |
+- **Firmware (ESP32-CAM):** fotografa o QR Code do produto e envia a imagem para a API.
+- **Back-end (FastAPI + PostgreSQL):** decodifica o QR Code, consulta o produto no banco e transmite o resultado via WebSocket.
+- **Front-end (Next.js):** dashboard que mostra as leituras em tempo real e permite cadastrar produtos.
 
 ```
-Arduino Uno                    ESP32-CAM
-┌──────────┐                  ┌──────────────┐
-│ RESET ───┤── GND            │              │
-│ TX  (1) ─┤─────────────────→│ U0R (GPIO 3) │
-│ RX  (0) ─┤←─────────────────│ U0T (GPIO 1) │
-│ GND ─────┤─────────────────→│ GND          │
-│ 5V  ─────┤─────────────────→│ 5V           │
-└──────────┘                  │              │
-                               │ GPIO 0  ──┐  │
-                               │ GND ─────┘  │ ← jumper for flash mode
-                               │              │
-  External components:         │ GPIO 2  ────┤── R(180Ω) ── LED Verde ── GND
-                               │ GPIO 14 ────┤── R(100Ω) ── LED Verm. ── GND
-                               │ GPIO 13 ────┤── Button  ─────────── GND
-                               └──────────────┘
+┌────────────┐  POST /api/v1/scan   ┌──────────────┐   WebSocket /ws   ┌─────────────┐
+│ ESP32-CAM  │ ───────────────────→ │   FastAPI    │ ────────────────→ │  Dashboard  │
+│ (firmware) │   imagem JPEG +      │  + pyzbar    │                   │  (Next.js)  │
+└────────────┘   X-API-Key          │  + Postgres  │ ←──────────────── └─────────────┘
+                                    └──────────────┘  POST /api/products
+                                                      (rota do Next.js adiciona a chave)
 ```
 
-3. **Enter flash mode:**
-   - Connect **GPIO 0** to **GND** on the ESP32-CAM (use a jumper wire)
-   - Press the ESP32-CAM **RST** button (or power-cycle by unplugging/replugging the Uno's USB)
-   - The ESP is now in bootloader mode
+## 📁 Estrutura
 
-4. **Compile and upload:**
-```bash
-# Find your serial port
-ls /dev/ttyUSB* /dev/ttyACM*
-
-# Compile
-arduino-cli compile --fqbn esp32:esp32:esp32cam .
-
-# Upload (replace /dev/ttyUSB0 with your port)
-arduino-cli upload --fqbn esp32:esp32:esp32cam -p /dev/ttyUSB0 .
-```
-
-5. **After upload completes:**
-   - **Remove the GPIO 0 ↔ GND jumper**
-   - Press **RST** on the ESP32-CAM (or power-cycle)
-   - The firmware will boot normally
-
-6. Open Serial Monitor at **115200 baud**:
-```bash
-arduino-cli monitor -p /dev/ttyUSB0 -c baudrate=115200
-```
-
-## How It Works
-
-```
-BOOT → WIFI_CONNECTING → SCANNING → CAPTURING → SENDING → SCANNING
-```
-
-### States
-
-| State | What happens | Status LED (33) | Flash LED (4) | Green LED (2) | Red LED (14) |
-|---|---|---|---|---|---|
-| **BOOT** | Camera init, WDT setup | — | — | — | — |
-| **WIFI_CONNECTING** | Connects with exponential backoff | Slow blink | — | Alternating ↔ | Alternating ↔ |
-| **SCANNING** | Auto-scanning, waiting for interval | Off | — | Solid ON | Off |
-| **CAPTURING** | Grabs JPEG frame | Solid on | Brief flash | Fast blink | Off |
-| **SENDING** | POST multipart to `/api/v1/scan` | Solid on | — | Fast blink | Off |
-| **SCAN_SUCCESS** | QR code decoded | Off | 3 quick flashes | 3 quick flashes | Off |
-| **SCAN_ERROR** | HTTP or parse failure | Off | Rapid blink 2s | Off | 3 quick flashes |
-| **ERROR** (fatal) | Camera init failed | Fast blink | — | Off | Fast blink |
-
-### API Communication
-
-- **Endpoint:** `POST /api/v1/scan`
-- **Auth:** `X-API-Key` header
-- **Body:** `multipart/form-data` with field `file` (JPEG)
-- **Timeouts:** 10s connect, 10s response
-
-### Robustness Features
-
-- **Watchdog Timer (30s):** Auto-resets chip if firmware hangs
-- **Crash counter:** Tracks consecutive WDT resets (persists via RTC memory)
-- **WiFi auto-reconnect:** Event-driven with exponential backoff
-- **Duplicate suppression:** Same QR code ignored for 10s to avoid spam
-- **Heap monitoring:** Free memory logged every 30s to detect leaks
-- **No `String` objects:** All strings use fixed `char[]` arrays to prevent heap fragmentation
-
-## Dependencies
-
-| Library | Version |
+| Pasta | Conteúdo |
 |---|---|
-| Arduino Core for ESP32 | 2.x+ |
-| ArduinoJson | 7.x |
-| esp_camera.h | Built-in (ESP-IDF) |
+| `backend/` | API FastAPI: produtos, leitura de QR Code, WebSocket e migrations (Alembic) |
+| `frontend/` | Dashboard Next.js |
+| `firmware/espcam_qr_scanner/` | Firmware da ESP32-CAM — detalhes de hardware e gravação no [README do firmware](firmware/espcam_qr_scanner/README.md) |
 
-## Memory Usage
+## 🔑 Configuração (segredos fora do git)
 
+Nenhuma chave ou senha fica no código. Cada parte lê seus valores de um arquivo local, ignorado pelo git, criado a partir de um exemplo:
+
+| Parte | Copie | Para | Variáveis |
+|---|---|---|---|
+| Back-end | `backend/.env.example` | `backend/.env` | `API_KEY`, `DATABASE_URL` |
+| Front-end | `frontend/.env.example` | `frontend/.env.local` | `API_URL`, `API_KEY`, `NEXT_PUBLIC_WS_URL` |
+| Firmware | `firmware/espcam_qr_scanner/secrets.example.h` | `secrets.h` (mesma pasta) | `WIFI_SSID`, `WIFI_PASSWORD`, `API_BASE_URL`, `API_KEY` |
+
+O valor de `API_KEY` deve ser **o mesmo** nas três partes. Para gerar uma chave forte:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
-Flash: 1,053,153 / 3,145,728 bytes (33%)
-RAM:     60,816 /   327,680 bytes (18%)
+
+> A chave do front-end é usada apenas pela rota de servidor `frontend/app/api/products/route.ts`; ela nunca é enviada ao navegador. Não a coloque numa variável `NEXT_PUBLIC_`.
+
+## 🚀 Como rodar
+
+### Pré-requisitos
+
+- Python 3.10+
+- Node.js 20+
+- PostgreSQL
+- Biblioteca de sistema **zbar** (usada pelo `pyzbar`): `sudo apt install libzbar0` (Linux) ou `brew install zbar` (macOS)
+
+### 1. Clonar
+
+```bash
+git clone https://github.com/LeloJNM/store-inventory-manager.git
+cd store-inventory-manager
 ```
+
+### 2. Back-end (FastAPI)
+
+```bash
+cd backend
+cp .env.example .env          # edite API_KEY e DATABASE_URL
+
+python3 -m venv venv
+source venv/bin/activate      # Windows: venv\Scripts\activate
+pip install -r requirements.txt
+
+# Cria as tabelas no banco
+alembic upgrade head
+
+# Sobe o servidor
+uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+API em http://localhost:8000 — documentação interativa em http://localhost:8000/docs.
+
+### 3. Front-end (Next.js)
+
+Em outro terminal:
+
+```bash
+cd frontend
+cp .env.example .env.local    # use a mesma API_KEY do back-end
+npm install
+npm run dev
+```
+
+Dashboard em http://localhost:3000.
+
+### 4. Firmware (ESP32-CAM)
+
+```bash
+cd firmware/espcam_qr_scanner
+cp secrets.example.h secrets.h   # Wi-Fi, IP do servidor e API_KEY
+```
+
+Depois compile e grave seguindo o [README do firmware](firmware/espcam_qr_scanner/README.md). O `API_BASE_URL` deve ser o IP do computador que roda o back-end na rede local.
+
+## 🧪 Testando sem a ESP32-CAM
+
+Com o back-end rodando, defina a chave no terminal e cadastre os produtos de teste:
+
+```bash
+export API_KEY="sua_chave"   # a mesma de backend/.env
+
+curl -X POST "http://127.0.0.1:8000/api/v1/products" \
+     -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" \
+     -d '{"name": "Estação de Solda Hikari", "qr_code": "PROD-001-SOLDA", "quantity": 10}'
+
+curl -X POST "http://127.0.0.1:8000/api/v1/products" \
+     -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" \
+     -d '{"name": "Multímetro Digital Minipa", "qr_code": "PROD-002-MULTIMETRO", "quantity": 15}'
+
+curl -X POST "http://127.0.0.1:8000/api/v1/products" \
+     -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" \
+     -d '{"name": "Osciloscópio Portátil Tektronix", "qr_code": "PROD-003-OSCILOSCOPIO", "quantity": 3}'
+```
+
+Simule uma leitura enviando uma das imagens de QR Code da pasta `backend/` — o resultado aparece no dashboard:
+
+```bash
+curl -X POST "http://127.0.0.1:8000/api/v1/scan" \
+     -H "X-API-Key: $API_KEY" -F "file=@backend/qr_solda.png"
+```
+
+Imagens disponíveis: `qr_solda.png`, `qr_multimetro.png`, `qr_osciloscopio.png` e `qr_desconhecido.png` (produto não cadastrado). Para gerar outras, edite e rode `backend/gerar_qrs.py`.
+
+## 🌐 Acesso fora da rede local (ngrok)
+
+Se a ESP32-CAM não estiver na mesma rede do servidor, exponha o back-end com:
+
+```bash
+ngrok http 8000
+```
+
+e use a URL gerada como `API_BASE_URL` no `secrets.h`. URLs `https` exigem `WiFiClientSecure` (com `client.setInsecure()`) no firmware e o header `ngrok-skip-browser-warning: true`.
+
+> ⚠️ O WebSocket `/ws` ainda não exige autenticação: com o servidor exposto, qualquer pessoa com a URL consegue acompanhar as leituras.
+
+## 📡 Endpoints
+
+Todos os endpoints REST exigem o header `X-API-Key`.
+
+| Método | Rota | Descrição |
+|---|---|---|
+| `GET` | `/` | Health check |
+| `POST` | `/api/v1/scan` | Recebe uma imagem (`multipart/form-data`, campo `file`), decodifica o QR Code e transmite o resultado |
+| `POST` | `/api/v1/products` | Cadastra produto |
+| `GET` | `/api/v1/products` | Lista produtos (`skip`, `limit`) |
+| `GET` | `/api/v1/products/by-qr/{qr_code}` | Busca produto pelo QR Code |
+| `PATCH` | `/api/v1/products/{id}/stock?quantity_change=N` | Ajusta o estoque |
+| `WS` | `/ws` | Leituras em tempo real |

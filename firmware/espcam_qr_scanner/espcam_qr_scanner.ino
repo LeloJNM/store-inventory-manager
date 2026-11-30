@@ -19,14 +19,12 @@
 // [Config] — WiFi, API, Pins, Timings
 // =============================================================================
 
-// WiFi credentials
-#define WIFI_SSID          "brisa-3729860"
-#define WIFI_PASSWORD      "qtexnykr"
+// WiFi credentials, API_BASE_URL and API_KEY live in secrets.h (not versioned).
+// Copy secrets.example.h to secrets.h and fill in your values.
+#include "secrets.h"
 
 // API configuration
-#define API_BASE_URL       "http://192.168.0.1:8000"  // TODO: Set your server IP
 #define API_SCAN_ENDPOINT  "/api/v1/scan"
-#define API_KEY            "super_secret_key_123"
 
 // Timing configuration (milliseconds)
 #define SCAN_INTERVAL_MS       3000    // Time between captures while scanning

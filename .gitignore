@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.env
+
+# Next.js / Node
+node_modules/
+.next/
+out/
+build/
+.env.local
+
+# Mac
+.DS_Store
+# Firmware (credenciais locais)
+firmware/**/secrets.h
