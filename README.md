@@ -1,10 +1,22 @@
-# 📦 EstoqueManager — Projeto de Sistemas Embarcados
+![Painel de estoque depois de uma leitura, a lista de inventário e a montagem com a ESP32-CAM](imgs/capa.png)
 
-Sistema IoT de gerenciamento de estoque com três partes:
+# Store Inventory Manager
 
-- **Firmware (ESP32-CAM):** fotografa o QR Code do produto e envia a imagem para a API.
-- **Back-end (FastAPI + PostgreSQL):** decodifica o QR Code, consulta o produto no banco e transmite o resultado via WebSocket.
-- **Front-end (Next.js):** dashboard que mostra as leituras em tempo real e permite cadastrar produtos.
+Controle de estoque por QR code. A câmera fotografa o produto, a API lê o código e o painel atualiza em tempo real. Projeto da disciplina de Sistemas Embarcados (UFPB).
+
+**[Ver telas e detalhes](https://lelojnm.github.io/projetos/store-inventory-manager/)** · **[Project page in English](https://lelojnm.github.io/en/projects/store-inventory-manager/)**
+
+## Destaques
+
+- **Painel em tempo real:** cada leitura aparece na hora, via WebSocket, com o produto e o estoque atual.
+- **Estoque completo:** cadastro, retiradas, histórico de movimentações e aviso de reposição.
+- **API protegida:** os endpoints REST exigem chave, e a chave do painel fica no servidor do Next.js, fora do navegador.
+
+## Como funciona
+
+- **Painel (Next.js):** mostra as leituras em tempo real e permite cadastrar produtos.
+- **API (FastAPI + PostgreSQL):** lê o QR code, consulta o produto no banco e transmite o resultado via WebSocket.
+- **Firmware (ESP32-CAM, C++):** fotografa o QR code do produto e envia a imagem para a API.
 
 ```
 ┌────────────┐  POST /api/v1/scan   ┌──────────────┐   WebSocket /ws   ┌─────────────┐
